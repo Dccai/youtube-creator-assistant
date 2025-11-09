@@ -33,7 +33,7 @@ const pickRandomComments = (comments, limit) => {
 	return shuffled.slice(0, limit);
 };
 
-const buildPrompt = (comments) => {
+const buildPrompt = (comments, tone = "Friendly") => {
 	const commentLines = comments
 		.map(
 			(comment, index) =>
@@ -43,6 +43,9 @@ const buildPrompt = (comments) => {
 		)
 		.join("\n\n");
 
+	const validTones = ["Friendly", "Professional", "Comedic", "Sarcastic"];
+	const normalizedTone = validTones.includes(tone) ? tone : "Friendly";
+
 	return [
 		{
 			role: "system",
@@ -51,7 +54,13 @@ const buildPrompt = (comments) => {
 		},
 		{
 			role: "user",
-			content: `Write thoughtful replies to these comments. Each response must be a single natural phrase (no full sentences) under ${MAX_WORDS_PER_REPLY} words, friendly, and specific. Don't start with greetings, avoid generic thanks, and keep things casual.\n\nReturn only valid JSON mapping "commentId" -> "responseText". Do not include commentary or markdown.\n\nComments:\n${commentLines}`,
+			content: `Write thoughtful replies to these comments. Each response must be a single natural phrase (no full sentences) under ${MAX_WORDS_PER_REPLY} words, and specific to what the commenter said. Don't start with greetings, avoid generic thanks, and keep things casual.
+
+CRITICAL: Read each comment's text carefully and craft a reply that directly addresses or acknowledges what the commenter said. Reference specific points, questions, or feedback from their comment. Make each reply feel personalized and contextual to that specific comment.
+
+IMPORTANT: Use a ${normalizedTone} tone throughout all replies. Match the tone style exactly - ${normalizedTone === "Friendly" ? "warm and approachable" : normalizedTone === "Professional" ? "polite and business-like" : normalizedTone === "Comedic" ? "light-hearted and humorous" : "witty and sarcastic"}.
+
+Return only valid JSON mapping "commentId" -> "responseText". Do not include commentary or markdown.\n\nComments:\n${commentLines}`,
 		},
 	];
 };
@@ -73,7 +82,7 @@ const parseJsonResponse = (text) => {
 	return JSON.parse(jsonSlice);
 };
 
-const createCommentResponses = async (comments, { maxResponses = MAX_RESPONSES } = {}) => {
+const createCommentResponses = async (comments, { maxResponses = MAX_RESPONSES, tone = "Friendly" } = {}) => {
 	if (!Array.isArray(comments)) {
 		throw new Error("comments must be an array");
 	}
@@ -86,7 +95,7 @@ const createCommentResponses = async (comments, { maxResponses = MAX_RESPONSES }
 		return {};
 	}
 
-	const messages = buildPrompt(selectedComments);
+	const messages = buildPrompt(selectedComments, tone);
 
 	try {
 		const response = await axios.post(

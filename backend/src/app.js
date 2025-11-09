@@ -19,6 +19,8 @@ import { respondToComments } from "../functions/comments/respond_to_comments.js"
 import { deleteComment } from "../functions/comments/delete_comment.js";
 import { generateShortsIdeas } from "../functions/shorts/create_shorts.js";
 import { generateCommentReply } from "../functions/comments/generate_comment_reply.js";
+import { analyzeComment, analyzeCommentsBatch } from "../functions/comments/analyze_comment.js";
+import { autoReplyToComments } from "../functions/comments/auto_reply_comments.js";
 import {
 	startDownload as startShortDownload,
 	cancelDownload as cancelShortDownload,
@@ -276,11 +278,108 @@ const registerRoutes = () => {
 
 	app.get("/retrieve-comments", async (req, res) => {
 		const videoId = req.query.videoId;
+		const analyze = req.query.analyze === "true" || req.query.analyze === "1";
+		const autoReply = req.query.autoReply === "true" || req.query.autoReply === "1";
+		const tone = req.query.tone || "Friendly";
 		if (!videoId) return res.status(400).json({ error: "videoId query param required" });
 
 		try {
 			const comments = await retrieveComments(videoId);
-			return res.json({ comments });
+			let enrichedComments = comments;
+			
+			// Optionally analyze comments with LLM
+			if (analyze && Array.isArray(comments) && comments.length > 0) {
+				try {
+					const commentsToAnalyze = comments.map((comment) => ({
+						id: comment.id,
+						text: comment.text || "",
+					}));
+					
+					const analysisResults = await analyzeCommentsBatch(commentsToAnalyze);
+					
+					// Merge analysis results into comments
+					enrichedComments = comments.map((comment) => {
+						const analysis = analysisResults[comment.id];
+						if (analysis) {
+							return {
+								...comment,
+								sentiment: analysis.sentiment,
+								tone: analysis.tone,
+								risk: analysis.risk_level,
+								shouldAutomate: analysis.should_automate,
+								analysisReasoning: analysis.reasoning,
+							};
+						}
+						return comment;
+					});
+				} catch (analysisErr) {
+					console.error("[retrieve-comments] Analysis failed, returning comments without analysis:", analysisErr?.message || analysisErr);
+					// Continue without analysis
+				}
+			}
+			
+			// Optionally auto-reply to safe comments
+			let autoReplyResults = null;
+			if (autoReply && req.session?.tokens?.accessToken && Array.isArray(enrichedComments) && enrichedComments.length > 0) {
+				try {
+					// Get video title and creator channel ID
+					const videoTitle = req.query.videoTitle || null;
+					const creatorChannelId = req.session?.user?.channelId || null;
+					
+					autoReplyResults = await autoReplyToComments(enrichedComments, req.session.tokens, {
+						creatorChannelId,
+						tone,
+						videoTitle,
+					});
+					
+					// Update session tokens if refreshed
+					if (req.session && autoReplyResults.updatedTokens) {
+						req.session.tokens = {
+							...req.session.tokens,
+							...autoReplyResults.updatedTokens,
+						};
+						await new Promise((resolve, reject) => {
+							req.session.save((err) => {
+								if (err) reject(err);
+								else resolve();
+							});
+						});
+					}
+					
+					// Mark successfully replied comments
+					if (autoReplyResults.successes && autoReplyResults.successes.length > 0) {
+						const successIds = new Set(autoReplyResults.successes.map((s) => s.commentId));
+						enrichedComments = enrichedComments.map((comment) => {
+							if (successIds.has(comment.id)) {
+								const success = autoReplyResults.successes.find((s) => s.commentId === comment.id);
+								return {
+									...comment,
+									status: "auto-replied",
+									autoReplyId: success?.replyId || comment.autoReplyId,
+									suggestedReply: success?.responseText || comment.suggestedReply,
+								};
+							}
+							return comment;
+						});
+					}
+					
+					console.log(`[retrieve-comments] Auto-replied to ${autoReplyResults.successes?.length || 0} comments`);
+				} catch (autoReplyErr) {
+					console.error("[retrieve-comments] Auto-reply failed:", autoReplyErr?.message || autoReplyErr);
+					// Continue without auto-reply, return comments as-is
+				}
+			}
+			
+			const response = { comments: enrichedComments };
+			if (autoReplyResults) {
+				response.autoReply = {
+					successes: autoReplyResults.successes?.length || 0,
+					failures: autoReplyResults.failures?.length || 0,
+					skipped: autoReplyResults.skipped || 0,
+				};
+			}
+			
+			return res.json(response);
 		} catch (err) {
 			console.error(err);
 			return res.status(500).json({ error: err.message || "failed to retrieve comments" });
@@ -288,7 +387,7 @@ const registerRoutes = () => {
 	});
 
 	app.post("/comments/respond", async (req, res) => {
-		const { responses: providedResponses, comments: providedComments, videoId, maxResponses } = req.body ?? {};
+		const { responses: providedResponses, comments: providedComments, videoId, maxResponses, tone } = req.body ?? {};
 
 		if (!req.session?.tokens?.accessToken) {
 			return res.status(401).json({ error: "authentication required" });
@@ -313,7 +412,9 @@ const registerRoutes = () => {
 					sourceComments = await retrieveComments(videoId);
 				}
 
-				responseMap = await createCommentResponses(sourceComments, { maxResponses });
+				// Use tone from request or default to "Friendly"
+				const replyTone = tone || "Friendly";
+				responseMap = await createCommentResponses(sourceComments, { maxResponses, tone: replyTone });
 			}
 
 			if (!responseMap || typeof responseMap !== "object" || Array.isArray(responseMap) || Object.keys(responseMap).length === 0) {
@@ -343,6 +444,22 @@ const registerRoutes = () => {
 		} catch (err) {
 			console.error(err);
 			return res.status(500).json({ error: err.message || "failed to respond to comments" });
+		}
+	});
+
+	app.post("/comments/analyze", async (req, res) => {
+		const { commentText, viewerName, videoTitle } = req.body ?? {};
+
+		if (!commentText || typeof commentText !== "string") {
+			return res.status(400).json({ error: "commentText is required" });
+		}
+
+		try {
+			const analysis = await analyzeComment({ commentText, viewerName, videoTitle });
+			return res.json(analysis);
+		} catch (err) {
+			console.error("[comments] failed to analyze comment", err);
+			return res.status(500).json({ error: err.message || "failed to analyze comment" });
 		}
 	});
 

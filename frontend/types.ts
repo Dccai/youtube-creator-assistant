@@ -58,6 +58,9 @@ export interface Comment {
   autoReplyId?: string | null;
   sentiment?: Sentiment;
   risk?: RiskLevel;
+  tone?: string; // LLM-detected tone (e.g., "supportive", "critical", "sarcastic")
+  shouldAutomate?: boolean; // LLM recommendation for automation
+  analysisReasoning?: string; // LLM explanation for risk/automation decision
   suggestedReply?: string;
   status?: CommentStatus;
 }
