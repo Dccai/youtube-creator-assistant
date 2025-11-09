@@ -50,50 +50,68 @@ const stripHtml = (value: string | undefined | null) =>
 const DISPLAY_MIN = 4;
 const DISPLAY_MAX = 8;
 
-const DEMO_VIEWERS = [
-  'Avery',
-  'Jordan',
-  'Harper',
-  'Sky',
-  'Kai',
-  'Rowan',
-  'Ember',
-  'Nova',
-  'Indie',
-  'Sage',
-  'Mika',
-  'Phoenix',
-  'Luca',
-  'Remy',
-  'Quinn',
-  'Holland',
-  'Blair',
-  'Sloane',
-  'River',
-  'Jules',
-];
+const DEMO_DISPLAY_COUNT = 6;
 
-const DEMO_COMMENTS = [
-  'This breakdown is exactly what I needed today.',
-  'Can you clarify how you set up the lighting?',
-  'Your energy always brightens my feed!',
-  'The pace felt a little fast in the second half.',
-  'I never miss these uploads—keep them coming.',
-  'Any chance you’ll cover monetization next?',
-  'This tip saved me so much time.',
-  'I laughed so hard at the intro gag 😂',
-  'What mic are you using in this video?',
-  'I tried this trick and it totally worked!',
-  'Could you share the template you mentioned?',
-  'Love seeing behind-the-scenes like this.',
-  'This is the clearest explanation I’ve seen.',
-  'Please do more breakdowns like this one!',
-  'I shared this with my team immediately.',
-  'How often should we repeat this process?',
-  'This is such a chill vibe, thanks!',
-  'I’m confused about the third step, help?',
-  'Love the thumbnail—who designed it?',
-  'I needed this reminder today.',
+const DEMO_CONVERSATIONS: Array<{
+  id: string;
+  viewer: string;
+  text: string;
+  response: string | null;
+  autoReplied: boolean;
+  sentiment: Sentiment;
+  risk: RiskLevel;
+  toneLabel: string;
+}> = [
+  {
+    id: 'demo-convo-1',
+    viewer: 'Avery',
+    text: 'This breakdown is exactly what I needed today.',
+    response: 'Awesome!',
+    autoReplied: true,
+    sentiment: 'positive',
+    risk: 'low',
+    toneLabel: 'Friendly',
+  },
+  {
+    id: 'demo-convo-2',
+    viewer: 'Jordan',
+    text: 'Can you clarify how you set up the lighting?',
+    response: 'Yeah, it was super simple. I just used a few lights and a reflector.',
+    autoReplied: false,
+    sentiment: 'question',
+    risk: 'high',
+    toneLabel: 'Question',
+  },
+  {
+    id: 'demo-convo-3',
+    viewer: 'Harper',
+    text: 'Your energy always brightens my feed!',
+    response: 'Thanks!',
+    autoReplied: false,
+    sentiment: 'positive',
+    risk: 'low',
+    toneLabel: 'Positive',
+  },
+  {
+    id: 'demo-convo-4',
+    viewer: 'Sky',
+    text: 'Any chance you’ll cover monetization next?',
+    response: 'Yeah, I\'ll definitely cover that in a future video.',
+    autoReplied: false,
+    sentiment: 'question',
+    risk: 'high',
+    toneLabel: 'Question',
+  },
+  {
+    id: 'demo-convo-5',
+    viewer: 'Kai',
+    text: 'I tried this trick and it totally worked!',
+    response: 'Awesome!',
+    autoReplied: false,
+    sentiment: 'positive',
+    risk: 'low',
+    toneLabel: 'Positive',
+  },
 ];
 
 const randomBetween = (min: number, max: number) => Math.floor(Math.random() * (max - min + 1)) + min;
@@ -128,38 +146,43 @@ const parsePublishedAt = (value?: string | null) => {
   return timestamp;
 };
 
-const pickDemoComments = (limit: number): CommentType[] => {
-  const total = Math.min(limit, DEMO_COMMENTS.length);
-  const shuffled = DEMO_COMMENTS.map((text, index) => ({
-    text,
-    sortKey: Math.random(),
-    index,
-  }))
-    .sort((a, b) => a.sortKey - b.sortKey)
-    .slice(0, total);
-
-  return shuffled.map(({ text, index }, idx) => {
-    const name = DEMO_VIEWERS[(index + idx) % DEMO_VIEWERS.length];
-    const sentiment = inferSentiment(text);
-    const risk = deriveRisk(sentiment);
+const buildDemoComments = (): CommentType[] =>
+  DEMO_CONVERSATIONS.map((item, index) => {
+    const sentiment = item.sentiment;
+    const risk = item.risk;
+    const publishedAt = new Date(Date.now() - index * 45 * 60 * 1000).toISOString();
+    const hasResponseText = typeof item.response === 'string' && item.response.length > 0;
+    const isAutoReplied = item.autoReplied === true;
 
     return {
-      id: `demo-comment-${index}`,
-      text,
+      id: item.id,
+      text: item.text,
       author: {
-        displayName: name,
+        displayName: item.viewer,
         channelId: null,
       },
       sentiment,
       risk,
-      suggestedReply: '',
-      status: 'pending',
-      autoReplyId: null,
-      replies: [],
-      publishedAt: new Date(Date.now() - idx * 45 * 60 * 1000).toISOString(),
+      toneLabel: item.toneLabel,
+      suggestedReply: hasResponseText ? item.response ?? '' : '',
+      status: isAutoReplied ? 'auto-replied' : 'pending',
+      autoReplyId: isAutoReplied ? `demo-reply-${item.id}` : null,
+      replies: isAutoReplied
+        ? [
+            {
+              id: `demo-reply-${item.id}`,
+              text: item.response ?? '',
+              author: {
+                displayName: 'You',
+                channelId: null,
+              },
+              publishedAt,
+            },
+          ]
+        : [],
+      publishedAt,
     };
   });
-};
 
 const CommentsTab: React.FC<CommentsTabProps> = ({
   tone,
@@ -168,6 +191,21 @@ const CommentsTab: React.FC<CommentsTabProps> = ({
   isDemoMode = false,
   demoChannelTitle,
 }) => {
+  const getVideoThumbnailUrl = useCallback((video: Video | null) => {
+    if (!video) return null;
+    const order = ['maxres', 'standard', 'high', 'medium', 'default'];
+    for (const key of order) {
+      const url = video.thumbnails?.[key]?.url;
+      if (url) {
+        return url;
+      }
+    }
+    const fallback = video.thumbnails
+      ? Object.values(video.thumbnails).find((thumb) => thumb?.url)?.url
+      : null;
+    return fallback ?? null;
+  }, []);
+
   const [comments, setComments] = useState<CommentType[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -180,6 +218,18 @@ const CommentsTab: React.FC<CommentsTabProps> = ({
 
   const apiBaseUrl = useMemo(() => API_BASE_URL.replace(/\/$/, ''), []);
   const displayLimitRef = useRef<number>(randomBetween(DISPLAY_MIN, DISPLAY_MAX));
+  const compactNumberFormatter = useMemo(
+    () =>
+      new Intl.NumberFormat(undefined, {
+        notation: 'compact',
+        maximumFractionDigits: 1,
+      }),
+    []
+  );
+  const selectedVideoThumbnail = useMemo(
+    () => getVideoThumbnailUrl(selectedVideo),
+    [getVideoThumbnailUrl, selectedVideo]
+  );
 
   const seedSuggestedReplies = useCallback(
     async (items: CommentType[], signal?: AbortSignal): Promise<CommentType[]> => {
@@ -251,7 +301,7 @@ const CommentsTab: React.FC<CommentsTabProps> = ({
   }, [selectedVideo?.id]);
 
   useEffect(() => {
-    displayLimitRef.current = randomBetween(DISPLAY_MIN, DISPLAY_MAX);
+    displayLimitRef.current = isDemoMode ? DEMO_DISPLAY_COUNT : randomBetween(DISPLAY_MIN, DISPLAY_MAX);
   }, [isDemoMode, selectedVideo?.id]);
 
   const loadComments = useCallback(
@@ -273,7 +323,7 @@ const CommentsTab: React.FC<CommentsTabProps> = ({
         let normalized: CommentType[] = [];
 
         if (isDemoMode) {
-          normalized = pickDemoComments(displayLimitRef.current);
+          normalized = buildDemoComments();
         } else if (videoId) {
           // Request LLM analysis and auto-reply for safe comments
           // Auto-reply is enabled by default for low-risk, positive comments
@@ -349,8 +399,8 @@ const CommentsTab: React.FC<CommentsTabProps> = ({
           });
         }
 
-        const limited = enforceDisplayLimit(normalized);
-        const seeded = await seedSuggestedReplies(limited, signal);
+        const limited = isDemoMode ? normalized : enforceDisplayLimit(normalized);
+        const seeded = isDemoMode ? limited : await seedSuggestedReplies(limited, signal);
         if (signal?.aborted) {
           return;
         }
@@ -624,6 +674,63 @@ const CommentsTab: React.FC<CommentsTabProps> = ({
         </div>
       </div>
 
+      <div className="rounded-3xl border border-white/10 bg-white/5 p-5 shadow-inner shadow-white/10">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+          <div
+            className={`relative h-28 w-full overflow-hidden rounded-2xl border border-white/10 bg-slate-950/50 shadow-inner shadow-black/40 sm:h-28 sm:w-48 ${
+              selectedVideoThumbnail ? '' : 'flex items-center justify-center'
+            }`}
+          >
+            {selectedVideoThumbnail ? (
+              <img
+                src={selectedVideoThumbnail}
+                alt={selectedVideo?.title ? `Thumbnail for ${selectedVideo.title}` : 'Video thumbnail'}
+                className="h-full w-full object-cover"
+                loading="lazy"
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-[10px] uppercase tracking-[0.3em] text-white/40">
+                <span className="text-xs">No</span>
+                <span className="text-xs">Thumbnail</span>
+              </div>
+            )}
+            {selectedVideo && (
+              <span className="absolute left-3 top-3 rounded-full border border-white/20 bg-white/10 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.25em] text-white/80">
+                In Focus
+              </span>
+            )}
+          </div>
+          <div className="min-w-0 flex-1 space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-[0.3em] text-white/50">Responding To</p>
+            <h3 className="text-lg font-semibold leading-snug text-white">
+              {selectedVideo?.title
+                ? selectedVideo.title
+                : isDemoMode
+                ? `${demoChannelTitle ?? 'Demo Creator'} — Sample Video`
+                : 'Select a video from the library to review its comments'}
+            </h3>
+            <div className="flex flex-wrap items-center gap-x-4 text-xs text-white/60">
+              {selectedVideo?.channelTitle && <span>{selectedVideo.channelTitle}</span>}
+              {selectedVideo?.publishedAt && (
+                <span>
+                  Published{' '}
+                  {new Date(selectedVideo.publishedAt).toLocaleDateString(undefined, {
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
+                  })}
+                </span>
+              )}
+              {typeof selectedVideo?.viewCount === 'number' && Number.isFinite(selectedVideo.viewCount) && (
+                <span>
+                  {compactNumberFormatter.format(selectedVideo.viewCount)} views
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div className="space-y-2">
         {renderStatusMessage()}
         {regenerateError && <p className="text-sm text-rose-300">{regenerateError}</p>}
@@ -662,7 +769,9 @@ const CommentsTab: React.FC<CommentsTabProps> = ({
                         </span>
                         <span className="inline-flex items-center gap-1 rounded-full border border-sky-400/40 bg-sky-500/10 px-3 py-1 text-sky-100 shadow-inner shadow-sky-500/25">
                           <span className="text-sky-300/90">Tone</span>
-                          <span className="capitalize text-white">{comment.sentiment}</span>
+                          <span className="capitalize text-white">
+                            {comment.toneLabel ?? comment.sentiment ?? 'Unknown'}
+                          </span>
                         </span>
                       </div>
                     </div>
@@ -717,7 +826,9 @@ const CommentsTab: React.FC<CommentsTabProps> = ({
                         </span>
                         <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-white/70 shadow-inner shadow-white/10">
                           <span className="text-indigo-200/90">Tone</span>
-                          <span className="capitalize text-white/90">{comment.sentiment}</span>
+                          <span className="capitalize text-white/90">
+                            {comment.toneLabel ?? comment.sentiment ?? 'Unknown'}
+                          </span>
                         </span>
                       </div>
                     </div>

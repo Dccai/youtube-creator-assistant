@@ -63,6 +63,7 @@ export interface Comment {
   analysisReasoning?: string; // LLM explanation for risk/automation decision
   suggestedReply?: string;
   status?: CommentStatus;
+  toneLabel?: string | null;
 }
 
 export interface ShortClip {

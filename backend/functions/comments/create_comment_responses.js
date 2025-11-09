@@ -2,7 +2,9 @@ import axios from "axios";
 
 const DEFAULT_MODEL = process.env.OPENAI_CHAT_MODEL || "gpt-4.1-nano";
 const MAX_RESPONSES = 10;
-const MAX_WORDS_PER_REPLY = 12;
+const MAX_WORDS_PER_REPLY = 80;
+const APPROVED_RESPONSES = ["Thanks!", "Appreciate it!", "Noted!", "Awesome!"];
+const DEFAULT_RESPONSE = "Noted!";
 
 const assertEnv = () => {
 	const apiKey = process.env.OPENAI_API_KEY;
@@ -103,7 +105,7 @@ const createCommentResponses = async (comments, { maxResponses = MAX_RESPONSES, 
 			{
 				model: DEFAULT_MODEL,
 				temperature: 0.7,
-				max_tokens: 80,
+				max_tokens: 150,
 				messages,
 				response_format: { type: "json_object" },
 			},
