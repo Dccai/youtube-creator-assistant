@@ -325,8 +325,18 @@ const CommentsTab: React.FC<CommentsTabProps> = ({
         if (isDemoMode) {
           normalized = buildDemoComments();
         } else if (videoId) {
+          // Request LLM analysis and auto-reply for safe comments
+          // Auto-reply is enabled by default for low-risk, positive comments
+          const autoReplyEnabled = true; // Can be made configurable via settings
+          const queryParams = new URLSearchParams({
+            videoId,
+            analyze: 'true',
+            ...(autoReplyEnabled && { autoReply: 'true', tone }),
+            ...(selectedVideo?.title && { videoTitle: selectedVideo.title }),
+          });
+          
           const response = await fetch(
-            `${apiBaseUrl}/retrieve-comments?videoId=${encodeURIComponent(videoId)}`,
+            `${apiBaseUrl}/retrieve-comments?${queryParams.toString()}`,
             {
               credentials: 'include',
               signal,
@@ -343,6 +353,12 @@ const CommentsTab: React.FC<CommentsTabProps> = ({
             throw new Error(message);
           }
 
+          // Log auto-reply results if available
+          if (payload?.autoReply) {
+            const { successes, failures, skipped } = payload.autoReply;
+            console.log(`[CommentsTab] Auto-replied to ${successes} comments (${failures} failed, ${skipped} skipped)`);
+          }
+
           const creatorChannelId = user?.channelId ?? null;
           const fetched: CommentType[] = Array.isArray(payload?.comments) ? payload.comments : [];
           normalized = fetched.map((comment) => {
@@ -353,8 +369,12 @@ const CommentsTab: React.FC<CommentsTabProps> = ({
                 }))
               : [];
             const sanitizedText = stripHtml(comment.text);
+            // Use LLM analysis if available, otherwise fall back to keyword-based detection
             const sentiment = comment.sentiment ?? inferSentiment(sanitizedText);
-            const risk = comment.risk ?? deriveRisk(sentiment);
+            // Use LLM risk level if available (convert to 'high'/'low' format), otherwise derive from sentiment
+            const risk = comment.risk 
+              ? (comment.risk === 'high' ? 'high' : comment.risk === 'medium' ? 'high' : 'low')
+              : deriveRisk(sentiment);
             const creatorReply = creatorChannelId
               ? replies.find((reply) => reply.author?.channelId && reply.author.channelId === creatorChannelId)
               : undefined;
@@ -368,6 +388,10 @@ const CommentsTab: React.FC<CommentsTabProps> = ({
               replies,
               sentiment,
               risk,
+              // Preserve LLM analysis fields if available
+              tone: comment.tone,
+              shouldAutomate: comment.shouldAutomate,
+              analysisReasoning: comment.analysisReasoning,
               suggestedReply,
               status,
               autoReplyId,

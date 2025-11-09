@@ -2,6 +2,7 @@ import axios from "axios";
 
 const DEFAULT_MODEL = process.env.OPENAI_CHAT_MODEL || "gpt-4.1-nano";
 const MAX_RESPONSES = 10;
+const MAX_WORDS_PER_REPLY = 80;
 const APPROVED_RESPONSES = ["Thanks!", "Appreciate it!", "Noted!", "Awesome!"];
 const DEFAULT_RESPONSE = "Noted!";
 
@@ -34,28 +35,7 @@ const pickRandomComments = (comments, limit) => {
 	return shuffled.slice(0, limit);
 };
 
-const matchApprovedResponse = (text) => {
-	if (!text || typeof text !== "string") return null;
-	const normalized = text.trim().toLowerCase();
-	if (!normalized) return null;
-
-	const exact = APPROVED_RESPONSES.find((phrase) => normalized === phrase.toLowerCase());
-	if (exact) return exact;
-
-	if (normalized.includes("appreciate")) return "Appreciate it!";
-	if (normalized.includes("awesome")) return "Awesome!";
-	if (normalized.includes("thanks") || normalized.includes("thank")) return "Thanks!";
-	if (normalized.includes("note")) return "Noted!";
-
-	return null;
-};
-
-const sanitizeReply = (text) => {
-	const approved = matchApprovedResponse(text);
-	return approved ?? DEFAULT_RESPONSE;
-};
-
-const buildPrompt = (comments) => {
+const buildPrompt = (comments, tone = "Friendly") => {
 	const commentLines = comments
 		.map(
 			(comment, index) =>
@@ -65,19 +45,24 @@ const buildPrompt = (comments) => {
 		)
 		.join("\n\n");
 
+	const validTones = ["Friendly", "Professional", "Comedic", "Sarcastic"];
+	const normalizedTone = validTones.includes(tone) ? tone : "Friendly";
+
 	return [
 		{
 			role: "system",
 			content:
-				`You craft warm, authentic YouTube comment replies that sound human, not corporate or robotic. Every reply must be one of these exact phrases: ${APPROVED_RESPONSES.join(
-					", "
-				)}. Pick whichever fits best, never invent new wording.`,
+				`You craft warm, authentic YouTube comment replies that sound human, not corporate or robotic. Every reply must be exactly one short phrase under ${MAX_WORDS_PER_REPLY} words. Avoid punctuation-heavy or formal phrasing.`,
 		},
 		{
 			role: "user",
-			content: `Write thoughtful replies to these comments. Each response must be one of the following exact phrases (case-sensitive): ${APPROVED_RESPONSES.join(
-				", "
-			)}. Choose the option that makes the most sense for each comment, avoid repeating the same phrase if another fits, and do not introduce any other wording.\n\nReturn only valid JSON mapping "commentId" -> "responseText". Do not include commentary or markdown.\n\nComments:\n${commentLines}`,
+			content: `Write thoughtful replies to these comments. Each response must be a single natural phrase (no full sentences) under ${MAX_WORDS_PER_REPLY} words, and specific to what the commenter said. Don't start with greetings, avoid generic thanks, and keep things casual.
+
+CRITICAL: Read each comment's text carefully and craft a reply that directly addresses or acknowledges what the commenter said. Reference specific points, questions, or feedback from their comment. Make each reply feel personalized and contextual to that specific comment.
+
+IMPORTANT: Use a ${normalizedTone} tone throughout all replies. Match the tone style exactly - ${normalizedTone === "Friendly" ? "warm and approachable" : normalizedTone === "Professional" ? "polite and business-like" : normalizedTone === "Comedic" ? "light-hearted and humorous" : "witty and sarcastic"}.
+
+Return only valid JSON mapping "commentId" -> "responseText". Do not include commentary or markdown.\n\nComments:\n${commentLines}`,
 		},
 	];
 };
@@ -99,7 +84,7 @@ const parseJsonResponse = (text) => {
 	return JSON.parse(jsonSlice);
 };
 
-const createCommentResponses = async (comments, { maxResponses = MAX_RESPONSES } = {}) => {
+const createCommentResponses = async (comments, { maxResponses = MAX_RESPONSES, tone = "Friendly" } = {}) => {
 	if (!Array.isArray(comments)) {
 		throw new Error("comments must be an array");
 	}
@@ -112,15 +97,15 @@ const createCommentResponses = async (comments, { maxResponses = MAX_RESPONSES }
 		return {};
 	}
 
-	const messages = buildPrompt(selectedComments);
+	const messages = buildPrompt(selectedComments, tone);
 
 	try {
 		const response = await axios.post(
 			"https://api.openai.com/v1/chat/completions",
 			{
 				model: DEFAULT_MODEL,
-				temperature: 0.4,
-				max_tokens: 12,
+				temperature: 0.7,
+				max_tokens: 150,
 				messages,
 				response_format: { type: "json_object" },
 			},
@@ -137,7 +122,7 @@ const createCommentResponses = async (comments, { maxResponses = MAX_RESPONSES }
 		const parsed = parseJsonResponse(content);
 
 		return Object.entries(parsed).reduce((acc, [commentId, reply]) => {
-			const responseText = sanitizeReply(typeof reply === "string" ? reply : "");
+			const responseText = typeof reply === "string" ? reply.trim() : "";
 			if (commentId && responseText) {
 				acc[commentId] = responseText;
 			}
